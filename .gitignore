@@ -1,0 +1,4 @@
+node_modules/
+*.keystore
+*.apk
+.env
