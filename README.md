@@ -23,7 +23,8 @@ On the free plan the server sleeps when nobody has used it for a while, so the f
 
 - One player makes a room and shares its five-digit code or invite link.
 - Both devices run the same fight in step. Only button presses travel between them, through `server.js`.
-- Input delay adjusts itself to the connection.
+- Button presses are sent from a background thread, so a busy screen on one device does not freeze the other.
+- Input delay adjusts itself to the connection, and whoever is ahead eases off slightly so nobody has to stop and wait.
 - Once a second the two devices compare notes. If they disagree, the host's fight is sent across and the other side catches up.
 - Both players need the same version of the game. Raise `GV` in `public/index.html` whenever a change affects how fights play out.
 
