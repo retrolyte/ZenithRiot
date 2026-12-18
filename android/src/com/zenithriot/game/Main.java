@@ -100,6 +100,8 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
                 Vibrator.class.getMethod("vibrate", c).invoke(v, fx);
             } catch (Throwable t) { try { v.vibrate(ms); } catch (Throwable u) { } }
         }
+        @JavascriptInterface public void copy(final String text) { runOnUiThread(new Runnable() { public void run() {
+            ((android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Zenith Riot invite", text)); } }); }
         @JavascriptInterface public void exit() { runOnUiThread(new Runnable() { public void run() { moveTaskToBack(true); } }); }
     }
 
