@@ -204,8 +204,8 @@ const ST=[{n:'Lantern Rooftops',top:0x1c5a74,mid:0xff7a5c,low:0xffd27a,fog:0xf08
 const DF=[{n:'Beginner',d:'Slow, rarely blocks, never uses its Super.',think:.95,guard:.04,agg:.3,dmg:.5,hp:.8,par:0,sup:0,lag:.45},
 {n:'Easy',d:'Blocks sometimes, short combos.',think:.62,guard:.14,agg:.45,dmg:.65,hp:.9,par:0,sup:.5,lag:.28},
 {n:'Normal',d:'A fair fight.',think:.36,guard:.36,agg:.68,dmg:.9,hp:1,par:.04,sup:1,lag:.14},
-{n:'Hard',d:'Blocks and escapes often, finishes its combos.',think:.19,guard:.62,agg:.9,dmg:1.08,hp:1.08,par:.14,sup:1.2,lag:.06},
-{n:'Brutal',d:'Reads you, dodges at the last moment, punishes every mistake.',think:.1,guard:.82,agg:1,dmg:1.2,hp:1.18,par:.32,sup:1.5,lag:0}];
+{n:'Hard',d:'Reads your habits, keeps its distance, punishes misses.',think:.19,guard:.62,agg:.9,dmg:1.08,hp:1.08,par:.14,sup:1.2,lag:.08,smart:1,read:.55,mist:.16,feint:.55},
+{n:'Brutal',d:'Learns you fast, fakes you out, dodges at the last moment.',think:.1,guard:.82,agg:1,dmg:1.2,hp:1.18,par:.32,sup:1.5,lag:.02,smart:1,read:1,mist:.04,feint:1}];
 
 /* ---------- renderer ---------- */
 const cv=$('c');let ren;
@@ -1309,24 +1309,82 @@ function animate1(f,dt){if(lite){f.m.ad=(f.m.ad||0)+dt;return}if(f.m.ad){dt+=f.m
  if(f.aw>0&&R()<dt*18)spark(V1.set(f.pos.x+rr(-.5,.5),f.pos.y+rr(.2,1.8),f.pos.z+rr(-.5,.5)),f.c.c,1,1,.1,-5,.5)}
 
 /* ---------- rival brain ---------- */
-function brain(t,dt){const b=t.ai,f=cur(t.side),e=foe(f),D=DF[diff],q=hx(f,e),o={press:[],f:0,s:0,guard:false,charge:false};
+/* ---------- thinking bots (Hard and Brutal): read habits, hold space, bait, fake out, punish ---------- */
+const CP={brakka:{d:-.45,rush:1},juno:{d:-.2,rush:.8},kit:{d:.35,hr:1,rush:.75},oriel:{d:1.3,zone:1},tock:{d:.8,zone:.7},maren:{d:.35,zone:.6},emeric:{d:.2,zone:.4},wade:{d:.5,zone:.3},ioka:{d:.25,rush:.5},dez:{d:0,rush:.6},sil:{d:.3,rush:.5},vesper:{d:0,rush:.5},rook:{d:0,rush:.6},null:{d:.3,zone:.4}};
+const FARS={crest:15,cross:3.6,lunge:8,breath:5,decoy:9,zap:4,zip:9,fault:9,reel:3,reach:7.5,hold:7,cone:6,spin:5,orbit:4,repel:3.2,toss:7.5,barrage:2.6,rise:2,mine:3,slam:11,sweep:10,pull:12,blink:12};
+const reachOf=f=>2.05*Math.max(1,f.c.sc)+(RCH[f.c.id]||0);
+/* habits fade, so a bot that read you once can be fooled by a change */
+function habit(b,k,v){const h=b.mem[k]||(b.mem[k]={});for(const x in h)h[x]*=.82;h[v]=(h[v]||0)+1}
+function guess(b,k){const h=b.mem[k];if(!h)return null;let best=null,bv=0,tot=0;for(const x in h){tot+=h[x];if(h[x]>bv){bv=h[x];best=x}}return tot>=1.8&&bv/tot>.5?best:null}
+const act_=s=>s==='attack'||s==='special'?'hit':s==='grab'?'grab':s==='guard'?'guard':s==='dash'||s==='chase'?'dash':s==='jump'?'jump':null;
+function watch(b,f,e,q,dt){b.mem=b.mem||{};const s=e.st,ps=b.es;b.es=s;
+ if(ps==='down'&&s!=='down')b.wk=.6;
+ if(b.wk>0){b.wk-=dt;const a=act_(s);if(a){habit(b,'wake',a);b.wk=0}else if(b.wk<=0)habit(b,'wake','wait')}
+ if(q<2.6&&free(e)&&free(f)&&!(b.cw>0))b.cw=.55;
+ if(b.cw>0){b.cw-=dt;const a=act_(s);if(a){habit(b,'close',a);b.cw=0}else if(b.cw<=0){habit(b,'close','wait');b.cw=-.8}}
+ if(ps!==s&&s==='grab'&&f.st==='guard')habit(b,'vsg','grab');if(ps!==s&&s==='attack'&&f.st==='guard')habit(b,'vsg','hit');
+ if(ps!==s&&(s==='dash'||s==='chase')&&q>3.5)habit(b,'far','rush');if(ps!==s&&s==='special'&&q>3.5)habit(b,'far','special');
+ /* did their swing reach? a miss is an opening */
+ if(s==='attack'&&e.a){if(e.t<(b.eat??9))b.wq=0;b.eat=e.t;if(!b.wq&&e.t>=e.a.h){b.wq=1;const miss=q>e.a.r*Math.max(1,e.c.sc)+(RCH[e.c.id]||0)+.15&&!/stun|air|held|down/.test(f.st);if(miss){b.pun=e.a.d-e.t-.02;habit(b,'swing','miss')}else if(f.st==='guard'&&(e.n>=9||e.a.dm>=50))b.pun=e.a.d-e.t-.12;else habit(b,'swing','hit')}}else b.eat=9}
+function smart(t,b,f,e,q,o,D,dt){watch(b,f,e,q,dt);if(b.mis>0){b.mis-=dt;return 0}
+ const P=CP[f.c.id]||{d:0},Re=reachOf(e),Rf=reachOf(f),me=f.pos.y<.3,ff=free(f);let pl=b.pl||(b.pl={k:'space',t:0});pl.t-=dt;b.pun=(b.pun||0)-dt;b.dq=(b.dq||0)-dt;
+ /* 1. punish an opening: a missed swing, a blocked heavy, a dodged attack */
+ if(f.fsw>.3&&ff&&q<Rf+.6){o.press.push('hit');o.f=1;f.fsw=0;return 1}
+ if(b.pun>0&&ff&&me){if(canSup(f)&&q<6&&R()<.45*D.sup)o.press.push('super');else if(q<Rf+.25){o.press.push(b.pun>.28&&R()<.55?'heavy':'hit');o.f=1}else if(q<7.5&&t.dash>=1&&b.pun>.22){o.press.push('dash');o.f=1;b.dq=.2}b.pun=0;pl.k='press';pl.t=.8;return 1}
+ if(b.dq>0&&b.dq<.08&&ff&&q<Rf+.5){o.press.push('hit');o.f=1;b.dq=0}
+ /* 2. defend by what is coming: grabs cannot be blocked, big hits get dodged, jabs get blocked */
+ let kind=null;const live=e.st==='attack'&&!e.hitDone&&e.a;
+ if(e.st==='grab'&&!e.hitDone&&q<2.7)kind='grab';else if(live&&q<Re+.4&&e.t>=D.lag*Math.min(1,e.a.h*2))kind=e.n>=9||e.a.up||e.a.dm>=50?'big':'small';
+ else if((e.st==='rush'||e.st==='dive'||e.st==='chase')&&q<4.6)kind='rush';else if(shots.some(s=>s.ow&&s.ow.tm!==t&&s.g.position.distanceTo(f.pos)<3.6&&s.t>.05))kind='shot';
+ if(kind&&me&&(ff||f.st==='guard')){if(!b.thk){b.thk=kind;const gb=guess(b,'vsg')==='grab',dg=t.dash>=2;b.dfn=R()<D.guard?(kind==='grab'?'dodge':kind==='small'?(dg&&R()<D.par*1.6?'dodge':gb&&q<Rf?'jab':'block'):dg&&R()<.5+D.par?'dodge':'block'):'none';if(kind==='grab'&&t.dash<1)b.dfn=q<Rf&&R()<.6?'jab':'jump'}
+  const w=b.dfn,due=kind!=='small'&&kind!=='big'||e.t>=e.a.h-.1;
+  if(w==='dodge'&&due&&t.dash>=1.5&&ff){o.press.push('dash');o.s=b.ss=(b.ss||1)*-1;o.f=0;b.dfn='done';b.pun=.45}else if(w==='block'){b.gd=.3}else if(w==='jump'&&ff){o.press.push('jump');b.dfn='done'}else if(w==='jab'&&ff){o.press.push('hit');b.dfn='done'}
+  if(w!=='none')return 1}else b.thk=null;
+ /* blocked under pressure: hit back out of guard */
+ if(f.st==='guard'&&f.gt>.22&&e.st==='attack'&&t.dash>=1&&R()<dt*D.agg*4){o.press.push('heavy');return 1}
+ if(!ff||!me)return 0;
+ /* 3. anti-air: they jumped in range */
+ if(e.st==='jump'&&e.pos.y>.5&&q<Re+1&&!b.aa){b.aa=1;if(R()<D.guard){o.press.push('heavy');o.f=q>1.6?1:0;return 1}}if(e.st!=='jump')b.aa=0;
+ /* 4. they are on the floor: set up for what they usually do when they stand */
+ if(e.st==='down'||e.st==='rise'){const g=R()<D.read?guess(b,'wake'):null;b.wake=g;if(g==='hit'){b.m={f:q<Re+.4?-1:q>Re+1.1?1:0,s:0};b.gd=e.st==='down'?0:.25}else if(g==='guard'||g==='wait'){b.m={f:q>1.5?1:0,s:0};b.gw=1}else b.m={f:q>Re+.4?1:q<Re-.3?-1:0,s:0};return 1}
+ if(b.gw&&ff){b.gw=0;if(b.wake==='guard'||b.wake==='wait'){if(q<2.2){o.press.push('grab');return 1}}}
+ /* finishing blow and awakening */
+ if(D.sup&&t.awm>=50&&f.aw<=0&&(t.hp<t.max*.5||t.awm>=90)&&R()<dt*2){o.press.push('awaken');return 1}
+ if(canSup(f)&&e.tm.hp<420*e.tm.boost&&q<4.5&&e.inv<=0&&!/guard|dash|jump/.test(e.st)&&R()<dt*3*D.sup){o.press.push('super');return 1}
+ /* 5. choose a plan from what they have shown */
+ if(pl.t<=0){const close=R()<D.read?guess(b,'close'):null,swing=guess(b,'swing'),far=guess(b,'far'),r=R(),rng=f.c.mv.some(m=>(FARS[m[1]]||0)>=7);
+  if(R()<D.mist){b.mis=rr(.3,.7);pl.t=0;return 0}
+  let k;if(close==='hit'||swing==='miss')k=r<.55*D.feint+.2?'bait':'space';else if(close==='guard'||close==='wait')k=r<.6?'grab':'press';else if(close==='jump')k='space';else if(far==='rush')k=q>5.5&&r<.35?'feintC':r<.6?'space':'press';
+  else if(rng&&P.zone&&q>5&&r<P.zone*.7)k='zone';else{const a=.45+(P.rush||0)*.3;k=r<a?'press':r<a+.2?'space':r<a+.2+.15*D.feint?'bait':q>5.5&&r<a+.2+.2*D.feint?'feintC':'press'}
+  pl={k,t:k==='space'?rr(.4,.8):k==='feintC'?rr(.25,.4):k==='bait'?rr(.5,.8):rr(.7,1.4),ph:0};b.pl=pl;b.ss=R()<.5?1:-1}
+ const k=pl.k,stay=(Dd,s)=>{b.m={f:q>Dd+.35?1:q<Dd-.3?-1:0,s}};
+ if(k==='space'){stay(Re+.55+P.d*.5,b.ss*.45);if(q<Rf+.05&&e.st!=='guard'&&R()<dt*5){o.press.push('hit');o.f=1}if(R()<dt*.7)b.ss*=-1;if(e.st==='idle'||e.st==='charge'){pl.w=(pl.w||0)+dt;if(pl.w>.45||e.st==='charge')pl.t=0,b.pl={k:'press',t:1}}}
+ else if(k==='bait'){pl.ph+=dt;if(pl.ph<.28)stay(Re-.35,0);else b.m={f:-1,s:b.ss*.3};if(t.dash>=2.5&&q>3&&q<5.2&&pl.ph<.05&&R()<.5){o.press.push('dash');o.f=1;b.bk=.17}}
+ else if(k==='feintC'){if(q>5){b.ch=.1;b.m={f:0,s:0}}else{pl.t=0;b.pl={k:'press',t:.8}}}
+ else if(k==='grab'){b.m={f:1,s:0};if(q<1.9){o.press.push('grab');pl.t=0}}
+ else if(k==='zone'){const c=f.c.mv.map((m,i)=>[m,i]).filter(([m])=>t.en>=m[2]&&(FARS[m[1]]||0)>=7&&q<FARS[m[1]]);stay(Math.max(6,Re+2),b.ss*.6);if(c.length&&R()<dt*1.6){o.press.push(['special','sp2','sp3'][c[R()*c.length|0][1]]);pl.t=0}else if(!c.length&&q>7&&t.en<40)b.ch=.15}
+ else{if(q>Rf+.1){b.m={f:1,s:b.ss*.2};if(q>3.8&&t.dash>=1.5&&R()<dt*3){o.press.push('dash');o.f=1;b.dq=.22}}else{const r=R();o.press.push(r<.62?'hit':r<.8?'heavy':'grab');o.f=r<.62?0:1;pl.t=P.hr?0:.2;if(P.hr){b.pl={k:'space',t:.9}}}}
+ if(b.bk>0){b.bk-=dt;if(b.bk<=0&&t.dash>=1){o.press.push('dash');o.f=-1}}
+ if(e.st==='stun'&&q<5&&t.as==null&&!(t.asCd>0)&&R()<dt*2)o.press.push('assist');
+ return 1}
+function brain(t,dt){const b=t.ai,f=cur(t.side),e=foe(f),D=DF[t.lv??diff],q=hx(f,e),o={press:[],f:0,s:0,guard:false,charge:false};
  if(kindM==='practice'&&!(drl.r===5&&!(task&&TASKS[task.i])))return drillBrain(b,dt,f,e,q,o);
- b.hh=(b.hh||0)-dt;o.heavy=b.hh>0;b.jh=(b.jh||0)-dt;o.hitH=b.jh>0;if(['stun','air','held'].includes(f.st)&&t.dash>=1.5&&f.jug>2&&R()<dt*D.guard*2.4){o.press.push('dash');return o}if(f.st==='held'&&f.t<.18&&R()<dt*D.guard*4)o.press.push('grab');if(f.st==='air'&&f.pos.y<.5&&f.v.y<0&&R()<dt*D.guard*5)o.press.push('guard');if(f.st==='down'&&f.t>.25&&R()<dt*2.4)o.press.push(R()<.5?'dash':'hit');
- b.t-=dt;b.gd-=dt;b.ch-=dt;
+ b.hh=(b.hh||0)-dt;o.heavy=b.hh>0;b.jh=(b.jh||0)-dt;o.hitH=b.jh>0;if(['stun','air','held'].includes(f.st)&&t.dash>=1.5&&(D.smart?f.jug>=2&&(f.st==='air'||f.jug>3)&&R()<dt*D.guard*8:f.jug>2&&R()<dt*D.guard*2.4)){o.press.push('dash');return o}if(f.st==='held'&&f.t<.18&&R()<dt*D.guard*4)o.press.push('grab');if(f.st==='air'&&f.pos.y<.5&&f.v.y<0&&R()<dt*D.guard*5)o.press.push('guard');if(f.st==='down'&&f.t>.25&&R()<dt*2.4)o.press.push(R()<.5?'dash':'hit');
+ b.t-=dt;b.gd-=dt;b.ch-=dt;const S=D.smart&&!t.old?smart(t,b,f,e,q,o,D,dt):0;
  const threat=(e.st==='attack'&&q<2.8&&!e.hitDone&&e.t>=D.lag*Math.min(1,e.a.h*2))||shots.some(s=>s.t<.6)&&q<14||e.st==='rush'||e.st==='dive'||e.st==='chase'&&q<4.4;
- if(threat&&b.seen!==e.t-e.t&&!b.th){b.th=1;if(R()<D.guard){if(R()<.25&&t.dash>=1){o.press.push('dash');o.s=R()<.5?1:-1;b.m={f:-.3,s:o.s}}else b.gd=rr(.25,.6)}}if(!threat)b.th=0;if(e.st==='attack'&&!e.hitDone&&q<3.2&&e.t>e.a.h*.55&&b.pd!==e.t-e.t+(e.a.h+e.n)){b.pd=e.t-e.t+(e.a.h+e.n);if(R()<D.par&&free(f))o.press.push('guard')}if(e.st!=='attack')b.pd=null;
+ if(!S&&threat&&b.seen!==e.t-e.t&&!b.th){b.th=1;if(R()<D.guard){if(R()<.25&&t.dash>=1){o.press.push('dash');o.s=R()<.5?1:-1;b.m={f:-.3,s:o.s}}else b.gd=rr(.25,.6)}}if(!threat)b.th=0;if(e.st==='attack'&&!e.hitDone&&q<3.2&&e.t>e.a.h*.55&&b.pd!==e.t-e.t+(e.a.h+e.n)){b.pd=e.t-e.t+(e.a.h+e.n);if(!D.smart&&R()<D.par&&free(f))o.press.push('guard')}if(e.st!=='attack')b.pd=null;
  if(f.st==='attack'&&f.hitDone&&f.land){if(!b.cb){b.cb=1;const r=R();if(e.st==='air'&&f.n>8&&r<D.agg){if(R()<.5)o.press.push('dash');else{o.press.push('hit');o.f=1}}else if((f.n===16||f.n===17)&&r<D.agg+.1)o.press.push('heavy');else if(r>.94&&t.dash>=1)o.press.push('jump');else if(f.n===3){if(canSup(f)&&r<D.agg*.5*D.sup)o.press.push('super');else if(t.en>=40&&r<.3)o.press.push('special')}else if(r<D.agg+.1)o.press.push(r<.16?'heavy':'hit')}}else b.cb=0;
  b.hd=(b.hd||0)-dt;if(f.st==='chase'&&!f.ca){if(!b.cr&&q<4.4){b.cr=1;const z=R(),g=e.st==='guard';if(g&&z<D.agg*.8)o.press.push('grab');else if(e.st==='attack'&&z<D.guard){if(R()<.5&&t.dash>=1){o.press.push('dash');o.s=R()<.5?1:-1}else{b.gd=.4;o.press.push('guard')}}else if(z<.60)o.press.push('hit');else if(z<.76)o.press.push('heavy');else if(z<.86)o.press.push('jump');else if(z<.94){b.gd=.35;o.press.push('guard')}else if(t.en>=40)o.press.push('special')}}else b.cr=0;
  if(f.st==='attack'&&f.hitDone&&!f.land&&t.dash>=2.2&&!b.cc){b.cc=1;if(R()<D.agg*.3){o.press.push('dash');o.f=1;b.hd=.5}}if(f.st!=='attack')b.cc=0;
  if(f.st==='jump'&&e.st==='air'&&q<2.2&&R()<dt*14)o.press.push('hit');
- if(b.t<0&&free(f)){b.t=D.think*rr(.6,1.5);const r=R();b.m={f:0,s:0};
+ if(!S&&b.t<0&&free(f)){b.t=D.think*rr(.6,1.5);const r=R();b.m={f:0,s:0};
   if(D.sup&&t.awm>=50&&f.aw<=0&&(f.hp<f.max*.5||t.awm>=90)&&r<.5)o.press.push('awaken');
   else if(canSup(f)&&q<9&&r<.3*D.agg*D.sup&&e.inv<=0)o.press.push('super');
   else if(t.tagCd<=-4&&r>.92)o.press.push('tag');
   else if(q>6.5){if(r<.28)b.ch=rr(.5,1.3);else if(r<.5&&t.en>=25)o.press.push('special');else if(r<.5+D.agg*.42){o.press.push('dash');o.f=1;b.hd=1.6}else b.m={f:1,s:rr(-.6,.6)}}
   else if(q>2.2){if(r<D.agg*.6)b.m={f:1,s:rr(-.3,.3)};else if(r<.62&&t.en>=40)o.press.push('special');else if(r<.75){o.press.push('dash');o.f=1;b.hd=q>3.6?.9:0}else if(r<.8)o.press.push('jump');else b.m={f:rr(-.6,.2),s:R()<.5?1:-1}}
   else{if(r<D.agg*.72){o.press.push('hit');if(R()<.2)b.m={f:1,s:0};else if(R()<.2)b.m={f:-1,s:0};else if(R()<.14)b.jh=rr(.6,1.15)}else if(r<D.agg*.72+.14){o.press.push('heavy');if(R()<.3)b.hh=rr(.2,.75);b.m={f:R()<.35?1:R()<.3?-1:0,s:0}}else if(r<D.agg*.72+.2)o.press.push('grab');else if(r<.9)b.m={f:-.6,s:R()<.5?1:-1};else b.gd=.5}}
- if(e.st==='guard'&&q<2.3&&free(f)&&R()<dt*D.agg*2.6){if(R()<.7)o.press.push('grab');else{o.press.push('heavy');b.hh=1.05}}
+ if(!S&&e.st==='guard'&&q<2.3&&free(f)&&R()<dt*D.agg*2.6){if(R()<.7)o.press.push('grab');else{o.press.push('heavy');b.hh=1.05}}
  if(!(t.asCd>0)&&!t.as&&q<9&&q>2&&(e.st==='stun'||e.st==='idle')&&R()<dt*D.agg*.16)o.press.push('assist');if(f.st==='special'&&!f.ov&&t.en>=45&&R()<dt*D.agg*2)o.press.push(f.ck);
  if(q<4)b.ch=0;o.f=o.f||b.m.f;o.s=o.s||b.m.s;o.guard=b.gd>0;o.charge=b.ch>0;o.dash=b.hd>0;
  const z=o.press.indexOf('special');if(z>=0){const far={crest:15,cross:3.6,steam:99,lunge:8,breath:5,decoy:9,zap:4,zip:9,fault:9,reel:3,reach:7.5,hold:7,cone:6,spin:5,orbit:4,repel:3.2,toss:7.5,counter:0,barrage:2.6,rise:2,mine:3,slam:11,sweep:10,pull:12,blink:12},l=f.c.mv.map((m,i)=>[m,i]).filter(([m])=>t.en>=m[2]&&q<(far[m[1]]??99));if(l.length)o.press[z]=['special','sp2','sp3'][l[R()*l.length|0][1]]}
